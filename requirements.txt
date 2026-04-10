@@ -1,0 +1,15 @@
+PyYAML
+torch
+torchaudio
+streamlit
+pandas
+numpy
+accelerate
+selenium
+beautifulsoup4
+bitsandbytes
+sentence-transformers
+PyMuPDF
+python-docx
+tensorflow
+huggingface_hub
