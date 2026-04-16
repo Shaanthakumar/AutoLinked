@@ -1,19 +1,20 @@
-import requests
+import ollama
 import os
 import logging
 from dotenv import load_dotenv
+
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 class Resume:
     """
-    Class to generate ATS-friendly resume using Hugging Face model inference.
+    Class to generate ATS-friendly resume using a local Ollama model.
     """
 
-    def __init__(self, name, contact, education, skills, experience, projects, job, api_key=None):
+    def __init__(self, name, contact, education, skills, experience, projects, job):
         
-        self.api_key = os.getenv("TOKEN")
-        self.model = os.getenv("resume_model")
+        # Default to 'mistral' if not specified in env
+        self.model = os.getenv("ollama_model", "mistral")
 
         self.name = name
         self.contact = contact
@@ -23,31 +24,28 @@ class Resume:
         self.projects = projects 
         self.job = job 
 
-        if not self.api_key:
-            raise ValueError("❌ API key is missing! Set it as an environment variable or pass it explicitly.")
-
     def construct_prompt(self):
         """
         Constructs a clean prompt for the LLM with job description and candidate details.
         """
         return f"""
-You are an expert in writing ATS-friendly resumes.
+You are an expert Executive Resume Writer. Your task is to generate a HIGHLY PROFESSIONAL, ATS-optimized resume. 
 
-**Instructions:**
-- Optimize the resume content to match the provided job description.
-- Ensure ATS-compliance by using industry-relevant keywords.
-- Format the resume in a structured way as professional resume used in market
--Do NOT fabricate or assume any missing data.
-- Use ONLY the information provided below.
-- Format with sections and bullet points.
-- Match the resume to the given job description using industry keywords.
-- Keep it professional and clear.
- 
+**Core Principles:**
+1. **Impact-Driven**: Use strong action verbs (e.g., "Architected", "Spearheaded", "Optimized").
+2. **Quantifiable Results**: Whenever possible, include metrics or scale.
+3. **Structured & Clean**: Follow the exact hierarchy provided.
 
-**Job Description:**
-{self.job}
+**REQUIRED SECTIONS:**
+- [NAME] (Candidate full name)
+- [TITLE] (Professional headline)
+- PROFESSIONAL SUMMARY (A high-impact paragraph or bulleted list summarizing expertise)
+- TECHNICAL SKILLS (Grouped by category, e.g., 'Languages | Python, C++')
+- PROFESSIONAL EXPERIENCE (Company, Role, Dates, and impact-driven bullet points)
+- EDUCATION (Degree, Institution, Date)
+- DECLARATION (Standard formal declaration)
 
-**Candidate Information:**
+**Input Data:**
 - Name: {self.name}
 - Contact: {self.contact}
 - Education: {self.education}
@@ -55,59 +53,39 @@ You are an expert in writing ATS-friendly resumes.
 - Experience: {self.experience}
 - Projects: {self.projects}
 
-**Expected Output:**  
-Generate a professional, structured, and ATS-friendly resume that aligns with the job description.
+**Job Description:**
+{self.job}
+
+**Output Guidelines:**
+- Use [NAME] and [TITLE] as the first two lines.
+- No Markdown like **bold** in the output body (I will handle formatting).
+- Use " | " for category/skill separation.
+- Ensure the tone is sophisticated and professional.
 """
 
     def run(self):
         """
-        Sends a prompt to Hugging Face inference API and returns the generated resume.
+        Sends a prompt to the local Ollama instance and returns the generated resume.
         """
-        url = f"https://api-inference.huggingface.co/models/{self.model}"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
-        }
-        payload = {
-            "inputs": self.construct_prompt(),
-            "parameters": {
-                "max_new_tokens": 800,
-                "temperature": 0.7  # Slightly lower for consistency
-            }
-        }
-
-        logging.info("📤 Sending request to Hugging Face API...")
+        logging.info(f"📤 Sending request to local Ollama (Model: {self.model})...")
 
         try:
-            response = requests.post(url, headers=headers, json=payload, timeout=60)
+            response = ollama.chat(model=self.model, messages=[
+                {
+                    'role': 'user',
+                    'content': self.construct_prompt(),
+                },
+            ])
 
-            if response.status_code == 200:
-                response_json = response.json()
-
-                # Handle standard HF inference response format
-                if isinstance(response_json, list) and response_json:
-                    return response_json[0].get("generated_text", "⚠ No response generated.")
-                elif isinstance(response_json, dict) and "generated_text" in response_json:
-                    return response_json["generated_text"]
-                else:
-                    logging.warning("⚠ Unexpected format from Hugging Face API.")
-                    return str(response_json)
-
+            if 'message' in response and 'content' in response['message']:
+                return response['message']['content']
             else:
-                logging.error(f"❌ API Error {response.status_code}: {response.text}")
-                return f"⚠ API Error {response.status_code}: {response.text}"
+                logging.warning("⚠ Unexpected format from Ollama API.")
+                return str(response)
 
-        except requests.exceptions.Timeout:
-            logging.error("❌ API Request Timeout!")
-            return "⚠ The request timed out. Try again later."
-
-        except requests.exceptions.ConnectionError:
-            logging.error("❌ Network Error!")
-            return "⚠ Network error! Please check your internet connection."
-
-        except requests.exceptions.RequestException as e:
-            logging.error(f"❌ Request Failed: {e}")
-            return f"⚠ Request failed: {e}"
+        except Exception as e:
+            logging.error(f"❌ Ollama Request Failed: {e}")
+            return f"⚠ Ollama Error: {e}. Make sure Ollama is running locally."
 
 
 

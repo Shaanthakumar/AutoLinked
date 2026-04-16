@@ -10,14 +10,46 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import StaleElementReferenceException
 from tabulate import tabulate
+import yaml
+from urllib.parse import quote
+
+# Find script and root directory
+script_dir = os.path.dirname(os.path.abspath(__file__))
+root_dir = os.path.join(script_dir, "..")
 
 # ==============================
 # LOAD ENV
 # ==============================
-load_dotenv()
+dotenv_path = os.path.join(root_dir, ".env")
+load_dotenv(dotenv_path=dotenv_path)
 
 EMAIL = os.getenv("LINKEDIN_EMAIL")
 PASSWORD = os.getenv("LINKEDIN_PASSWORD")
+
+# ==============================
+# LOAD CONFIG
+# ==============================
+# Find config.yaml in the root directory
+config_path = os.path.join(root_dir, "config.yaml")
+
+if not os.path.exists(config_path):
+    # Fallback to current directory for safety
+    config_path = "config.yaml"
+
+with open(config_path, "r") as f:
+    config = yaml.safe_load(f)
+
+job_prefs = config.get("job_preferences", {})
+positions = job_prefs.get("positions", ["Software Engineer"])
+locations = job_prefs.get("locations", ["India"])
+
+# Use the first position and location for the search
+search_keyword = positions[0] if positions else "Software Engineer"
+search_location = locations[0] if locations else "India"
+
+print(f"🔍 Searching for: {search_keyword} in {search_location}")
+
+# ==============================
 
 # ==============================
 # SETUP DRIVER
@@ -46,15 +78,18 @@ try:
     print("✅ Logged in successfully")
 
 except:
-    print("⚠️ Login manually")
-    input("Press ENTER after login...")
+    print("⚠️ Login manually if needed")
+    # We'll search for 60 seconds or until feed is found
+    time.sleep(10) 
 
 # ==============================
 # OPEN SEARCH PAGE
 # ==============================
-browser.get(
-    "https://www.linkedin.com/jobs/search/?keywords=software%20engineer&location=India"
-)
+encoded_keyword = quote(search_keyword)
+encoded_location = quote(search_location)
+search_url = f"https://www.linkedin.com/jobs/search/?keywords={encoded_keyword}&location={encoded_location}"
+
+browser.get(search_url)
 time.sleep(5)
 
 print("📄 Current URL:", browser.current_url)
@@ -157,11 +192,12 @@ df = pd.DataFrame({
 
 print(tabulate(df, headers="keys", tablefmt="fancy_grid"))
 
-df.to_csv("linkedin_jobs.csv", index=False)
-print("✅ Saved to linkedin_jobs.csv")
+output_path = os.path.join(root_dir, "linkedin_jobs.csv")
+df.to_csv(output_path, index=False)
+print(f"✅ Saved to {output_path}")
 
 # ==============================
 # CLOSE
 # ==============================
-input("Press ENTER to close...")
-browser.quit()
+print("✨ Scrape complete. Closing browser...")
+browser.quit()

@@ -1,0 +1,27 @@
+linkedin:
+  email: ratheeshkmr2020@gmail.com
+  password: ratra007rk
+job_preferences:
+  job_type: Remote
+  years_of_experience: 0
+  positions:
+  - Ai engineer
+  locations:
+  - Chennai
+priority_companies:
+  high:
+  - KLA
+  - Google
+  low:
+  - Sun Ifo Media
+languages: {}
+interests:
+- Java
+notice_period: ''
+salary_range_inr: '10000'
+additional_info:
+  gender: Prefer not to say
+  disability: ''
+  ethnicity: ''
+  legal_authorization: ''
+resume_filename: data\resumes\ratheeshkmr2020_gmail_com_20260415_221944.docx

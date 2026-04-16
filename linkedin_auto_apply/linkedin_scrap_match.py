@@ -10,7 +10,7 @@ import json
 import re
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
-from langchain.chat_models import ChatOllama
+from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage
 
 # -----------------------------------
@@ -45,9 +45,10 @@ config, resume_text = load_config_and_resume()
 # --- Load job data ---
 @st.cache_data
 def load_jobs():
+    file_path = "linkedin_jobs.csv" if os.path.exists("linkedin_jobs.csv") else "linkedin_scrapejobs.csv"
     try:
-        df = pd.read_csv("linkedin_scrapejobs.csv")
-        logging.info("✅ Job data loaded from 'linkedin_scrapejobs.csv'.")
+        df = pd.read_csv(file_path)
+        logging.info(f"✅ Job data loaded from '{file_path}'.")
     except Exception as e:
         logging.error(f"❌ Failed to load job CSV: {e}")
         st.error(f"❌ Failed to load job CSV: {e}")
@@ -55,13 +56,23 @@ def load_jobs():
 
     if 'Status' not in df.columns:
         df['Status'] = 'Not Selected'
+    
+    # Standardize columns internally if they exist
+    if 'Description' in df.columns and 'About' not in df.columns:
+        df['About'] = df['Description']
+    
+    if 'Company' in df.columns and 'Location' in df.columns and 'Company and Location' not in df.columns:
+        df['Company and Location'] = df['Company'] + " (" + df['Location'] + ")"
+        
     return df
 
 df = load_jobs()
 
 # --- Build job description for AI ---
 def build_job_description(row):
-    return row.get("About", "").strip()
+    # Fallback to 'Description' if 'About' is missing
+    desc = row.get("About", row.get("Description", ""))
+    return str(desc).strip()
 
 # --- LangChain + Ollama match scoring ---
 def get_match_percentage(job_description, resume_text):
@@ -81,13 +92,14 @@ Respond in JSON format like:
 {{ "match_percentage": 80, "reason": "Your resume matches well because..." }}
 """
     result = {}
-    logging.info("🔍 Calling LangChain + Ollama for match scoring...")
+    model_name = os.getenv("ollama_model", "mistral")
+    logging.info(f"🔍 Calling local Ollama ({model_name}) for match scoring...")
 
     def call_ollama():
         try:
-            chat = ChatOllama(model="mistral")  # Using LangChain with Ollama
+            chat = ChatOllama(model=model_name)
             messages = [HumanMessage(content=prompt)]
-            response = chat(messages)
+            response = chat.invoke(messages)
             result["response"] = response
             logging.info("✅ Ollama response received.")
         except Exception as e:
@@ -96,74 +108,20 @@ Respond in JSON format like:
 
     thread = threading.Thread(target=call_ollama)
     thread.start()
-    thread.join(timeout=300)  # Give enough time for the AI to respond
+    thread.join(timeout=300)  
 
-    if not thread.is_alive() and "response" in result:
+    if "response" in result:
         try:
             reply_content = result["response"].content.strip()
             parsed = json.loads(reply_content)
-
-            # Check if match_percentage is in the response and parse it
-            match_percentage = parsed.get("match_percentage", 0)  # Default to 0 if not found
-            reason = parsed.get("reason", "No reason provided.")
-            return match_percentage, reason
-
+            return parsed.get("match_percentage", 0), parsed.get("reason", "No reason provided.")
         except Exception as e:
             logging.warning(f"⚠️ Ollama response parsing failed: {e}")
             return 0, result["response"].content.strip()
 
-    logging.warning("⚠️ Ollama timeout/failure. Falling back to HuggingFace.")
-
-    headers = {"Authorization": f"Bearer {os.getenv('TOKEN')}"}   
-    api_url = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.1"
-
-    try:
-        response = requests.post(api_url, headers=headers, json={"inputs": prompt}, timeout=60)
-        response.raise_for_status()
-        json_response = response.json()
-
-        if isinstance(json_response, list) and "generated_text" in json_response[0]:
-            generated = json_response[0]["generated_text"]
-        else:
-            generated = str(json_response)
-
-        match_percentage = 0
-        reason = generated.strip()
-
-        if generated.strip().startswith("{"):
-            try:
-                parsed = json.loads(generated)
-                match_percentage = parsed.get("match_percentage", 0)
-                reason = parsed.get("reason", generated)
-            except:
-                pass
-
-        if match_percentage == 0:
-            match = re.search(r'match_percentage[":\s]*([0-9]+)', generated)
-            if match:
-                match_percentage = int(match.group(1))
-
-        return match_percentage, reason
-
-    except Exception as e:
-        logging.error(f"❌ HuggingFace fallback failed: {e}")
-        logging.info("🔁 Falling back to basic text similarity model.")
-
-        # --- Basic fallback using cosine similarity ---
-        try:
-            vectorizer = TfidfVectorizer(stop_words='english')
-            tfidf_matrix = vectorizer.fit_transform([resume_text, job_description])
-            similarity = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0]
-            match_score = int(similarity * 100)
-
-            reason = (
-                "⚠️ Both LangChain + Ollama and HuggingFace failed. "
-                f"Used fallback TF-IDF cosine similarity which gave a match score of {match_score}%."
-            )
-            return match_score, reason
-        except Exception as e:
-            logging.error(f"❌ TF-IDF fallback also failed: {e}")
-            return 0, "⚠️ All methods failed (LangChain + Ollama, HuggingFace, and text similarity)."
+    error_msg = result.get("error", "Timeout/Unknown failure")
+    logging.error(f"❌ Ollama matching failed: {error_msg}")
+    return 0, f"Error: {error_msg}. Please ensure Ollama is running."
 
 # --- Streamlit UI ---
 st.title("🧠 Smart LLM-Powered Job Matcher")
@@ -171,13 +129,19 @@ st.title("🧠 Smart LLM-Powered Job Matcher")
 applied_indices = []
 
 for idx, row in df.iterrows():
-    with st.expander(f"📄 {row['Job Title']} at {row['Company and Location']}"):
+    # Make column access robust
+    job_title = row.get('Job Title', 'Unknown Title')
+    comp_loc = row.get('Company and Location', row.get('Company', 'Unknown Company'))
+    
+    with st.expander(f"📄 {job_title} at {comp_loc}"):
         job_desc = build_job_description(row)
         match_pct, reason = get_match_percentage(job_desc, resume_text)
 
         st.markdown(f"**🔢 Match Score:** `{match_pct}%`")
         st.markdown(f"**📝 Reason:** _{reason}_")
-        st.markdown(f"**🔗 Job Link:** [Open Posting]({row['Apply Link']})")
+        
+        apply_link = row.get('Apply Link', '#')
+        st.markdown(f"**🔗 Job Link:** [Open Posting]({apply_link})")
 
         if match_pct >= 40:
             if st.button(f"✅ Apply Now", key=f"apply_{idx}"):

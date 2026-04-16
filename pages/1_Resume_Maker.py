@@ -6,7 +6,8 @@ import os
 from core.resume import Resume
 from core.pdf_utils import DocxToPDF
 from docx import Document
-from docx.shared import Pt
+from docx.shared import Pt, Inches
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from utils.env_loader import get_env
 
@@ -14,8 +15,7 @@ from utils.env_loader import get_env
 # ENV VALIDATION
 # -------------------------------
 try:
-    get_env("TOKEN", required=True)
-    get_env("resume_model", required=True)
+    get_env("ollama_model", required=True)
 except Exception as e:
     st.error(str(e))
     st.stop()
@@ -198,11 +198,108 @@ if submit_button:
     file_path = os.path.join(save_dir, f"{name}_resume.docx")
 
     doc = Document()
+    
+    # 1. Page Setup (Margings)
+    sections_list = doc.sections
+    for s in sections_list:
+        s.top_margin = Inches(0.75)
+        s.bottom_margin = Inches(0.75)
+        s.left_margin = Inches(0.75)
+        s.right_margin = Inches(0.75)
 
-    for line in clean_text.split("\n"):
-        p = doc.add_paragraph(line.strip())
-        if p.runs:
-            p.runs[0].font.size = Pt(10.5)
+    # 2. Global Style
+    style = doc.styles['Normal']
+    font = style.font
+    font.name = 'Calibri'
+    font.size = Pt(10)
+
+    # 3. Parsing and Formatting
+    lines = clean_text.split("\n")
+    headers = ["PROFESSIONAL SUMMARY", "TECHNICAL SKILLS", "PROFESSIONAL EXPERIENCE", "EDUCATION", "DECLARATION"]
+    current_section = None
+
+    for i, line in enumerate(lines):
+        line = line.strip()
+        if not line:
+            continue
+            
+        up_line = line.upper()
+        is_header = any(h in up_line for h in headers)
+
+        if i == 0: # NAME
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(line.upper())
+            run.bold = True
+            run.font.size = Pt(18)
+        elif i == 1: # TITLE
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(line)
+            run.font.size = Pt(12)
+            run.italic = True
+            
+            # --- ADD A HORIZONTAL LINE ---
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(contact_info_text if 'contact_info_text' in locals() else f"{email} | {phone} | {location}")
+            run.font.size = Pt(9)
+            
+            # Add line after contact
+            p_line = doc.add_paragraph()
+            p_line.paragraph_format.space_after = Pt(0)
+            from docx.oxml.ns import qn
+            from docx.oxml import OxmlElement
+            p_obj = p_line._p
+            pPr = p_obj.get_or_add_pPr()
+            pBdr = OxmlElement('w:pBdr')
+            bottom = OxmlElement('w:bottom')
+            bottom.set(qn('w:val'), 'single')
+            bottom.set(qn('w:sz'), '6')
+            bottom.set(qn('w:space'), '1')
+            bottom.set(qn('w:color'), '000000')
+            pBdr.append(bottom)
+            pPr.append(pBdr)
+
+        elif is_header:
+            current_section = next(h for h in headers if h in up_line)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(12)
+            run = p.add_run(current_section)
+            run.bold = True
+            run.font.size = Pt(11)
+            # Shade or Underline? Underline is more ATS
+            run.underline = True
+            
+        elif current_section == "TECHNICAL SKILLS" and "|" in line:
+            table = doc.add_table(rows=1, cols=2)
+            table.autofit = True
+            cells = table.rows[0].cells
+            cat, skills_list = line.split("|", 1)
+            
+            # Category
+            p_cat = cells[0].paragraphs[0]
+            run_cat = p_cat.add_run(cat.strip())
+            run_cat.bold = True
+            
+            # Skills
+            cells[1].text = skills_list.strip()
+            
+        elif current_section == "PROFESSIONAL EXPERIENCE" and "|" in line:
+            # Bold the company/date line
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(6)
+            run = p.add_run(line)
+            run.bold = True
+        elif current_section == "PROFESSIONAL EXPERIENCE" and line.startswith("Role:"):
+            p = doc.add_paragraph()
+            run = p.add_run(line)
+            run.italic = True
+        else:
+            p = doc.add_paragraph(line)
+            if line.startswith("-") or line.startswith("*"):
+                p.style = 'List Bullet'
+            p.paragraph_format.space_after = Pt(2)
 
     try:
         doc.save(file_path)

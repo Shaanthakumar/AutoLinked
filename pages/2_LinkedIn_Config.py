@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 import logging
 import os
+import subprocess
+import threading
 
 # -------------------------------
 # CONFIG
@@ -136,9 +138,24 @@ if st.button("Save Configuration"):
             yaml.dump(user_data, f, sort_keys=False)
 
         logging.info("Config saved successfully")
-        st.success("✅ Configuration saved")
+        st.info("🚀 Configuration saved. Triggering scraper to update jobs list...")
+        
+        # Function to run scraper
+        def run_scraper():
+            try:
+                # Use absolute path to ensure it's found
+                script_path = os.path.join(os.getcwd(), "core", "scraper.py")
+                subprocess.run(["python", script_path], check=True)
+                logging.info("Auto-triggered scraper completed successfully")
+            except Exception as e:
+                logging.error(f"Auto-triggered scraper failed: {e}")
 
-        st.info("👉 Now go to 'Job Matcher' page from sidebar")
+        # Run in background so UI doesn't freeze
+        thread = threading.Thread(target=run_scraper)
+        thread.start()
+
+        st.success("✅ Scraper is running in the background to fetch new jobs!")
+        st.info("👉 You can go to 'Job Matcher' page now; jobs will update soon.")
 
     except Exception as e:
         logging.error(f"Config save failed: {e}")

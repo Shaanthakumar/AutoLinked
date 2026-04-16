@@ -70,8 +70,8 @@ def load_jobs():
     if "Status" not in df.columns:
         df["Status"] = "Not Selected"
 
-    if "About" not in df.columns:
-        df["About"] = ""
+    if "Description" not in df.columns:
+        df["Description"] = ""
 
     return df
 
@@ -98,10 +98,11 @@ Resume:
 """
 
     result = {}
+    model_name = os.getenv("ollama_model", "mistral")
 
     def call_ollama():
         try:
-            chat = ChatOllama(model="mistral")
+            chat = ChatOllama(model=model_name)
             response = chat.invoke([HumanMessage(content=prompt)])
             result["response"] = response
         except Exception as e:
@@ -109,11 +110,8 @@ Resume:
 
     thread = threading.Thread(target=call_ollama)
     thread.start()
-    thread.join(timeout=60)
+    thread.join(timeout=300)
 
-    # -------------------------------
-    # OLLAMA SUCCESS
-    # -------------------------------
     if "response" in result:
         content = result["response"].content.strip()
 
@@ -123,44 +121,8 @@ Resume:
         except:
             return 0, content
 
-    # -------------------------------
-    # HUGGINGFACE FALLBACK
-    # -------------------------------
-    try:
-        token = get_env("TOKEN", required=True)
-
-        response = requests.post(
-            "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.1",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"inputs": prompt},
-            timeout=30
-        )
-
-        data = response.json()
-        text = data[0]["generated_text"] if isinstance(data, list) else str(data)
-
-        match = re.search(r"([0-9]{1,3})", text)
-        score = int(match.group(1)) if match else 0
-
-        return score, text
-
-    except Exception as e:
-        logging.error(f"HuggingFace failed: {e}")
-
-    # -------------------------------
-    # TF-IDF FALLBACK
-    # -------------------------------
-    try:
-        vectorizer = TfidfVectorizer(stop_words="english")
-        tfidf = vectorizer.fit_transform([resume_text, job_description])
-        similarity = cosine_similarity(tfidf[0:1], tfidf[1:2])[0][0]
-
-        score = int(similarity * 100)
-        return score, "Fallback similarity model used."
-
-    except Exception as e:
-        logging.error(f"TF-IDF failed: {e}")
-        return 0, "All matching methods failed."
+    error_msg = result.get("error", "Timeout/Unknown failure")
+    return 0, f"Error: {error_msg}. Please ensure Ollama is running."
 
 # -------------------------------
 # UI
@@ -178,7 +140,7 @@ for idx, row in df.iterrows():
 
     with st.expander(f"{job_title} at {company}"):
 
-        job_desc = row.get("About", "")
+        job_desc = row.get("Description", "")
 
         if not job_desc:
             st.warning("No job description available")
